@@ -1,0 +1,43 @@
+name: Fotos
+# Al subir o cambiar una foto grande: rehace su miniatura y el manifiesto, los guarda y vuelve a publicar la página.
+on:
+  push:
+    branches: [main]
+    paths: ['*.webp', 't/**', 'manifest.json', 'scripts/**', '.github/workflows/fotos.yml']
+  schedule:
+    - cron: '17 3 * * *'   # repaso diario por si una subida se quedó a medias
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: fotos
+  cancel-in-progress: false
+jobs:
+  fotos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install pillow==11.3.0
+      - id: hacer
+        run: python3 scripts/fotos.py
+        continue-on-error: true
+      - name: Guardar
+        id: guardar
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          git add -A t manifest.json
+          if git diff --cached --quiet; then echo "Nada que guardar"; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Miniaturas y manifiesto al día"
+          for i in 1 2 3; do git push origin HEAD:main && break; git pull --rebase origin main; done
+          # Lo que sube la propia acción no siempre vuelve a publicar la página: se pide aquí
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" || echo "La página se publica sola con la subida"
+      - name: Avisar si alguna foto no se puede leer
+        if: steps.hacer.outcome == 'failure'
+        run: exit 1
